@@ -21,11 +21,27 @@ export class AmazonPage {
   async assertNoChallenge(): Promise<void> {
     const title = await this.page.title().catch(() => "");
     const url = this.page.url();
+    const bodyText = await this.page.locator("body").innerText().catch(() => "");
     const challenge = await this.page
-      .locator('form[action*="validateCaptcha"], input[name="captchacharacters"], #captchacharacters')
-      .first().isVisible().catch(() => false);
-    if (challenge || /captcha|validatecaptcha/i.test(url) || /robot check|enter the characters|captcha/i.test(title)) {
-      throw new Error("Amazon bot-protection/CAPTCHA detected. Test stopped; no bypass is attempted.");
+      .locator(
+        'form[action*="validateCaptcha"], input[name="captchacharacters"], #captchacharacters, img[src*="captcha"]'
+      )
+      .first()
+      .isVisible()
+      .catch(() => false);
+
+    const challengeText =
+      /robot check|enter the characters|captcha|automated access|unusual traffic|sorry, we just need to make sure you're not a robot/i;
+
+    if (
+      challenge ||
+      /captcha|validatecaptcha/i.test(url) ||
+      challengeText.test(title) ||
+      challengeText.test(bodyText.slice(0, 5000))
+    ) {
+      throw new Error(
+        `Amazon bot-protection/CAPTCHA page detected (title: "${title}", URL: ${url}). Test stopped; no bypass is attempted.`
+      );
     }
   }
 
@@ -35,14 +51,35 @@ export class AmazonPage {
     await this.searchButton.click();
     await this.page.waitForLoadState("domcontentloaded");
     await this.assertNoChallenge();
+
+    try {
+      await expect(this.searchResults.first()).toBeVisible({ timeout: 25000 });
+      await expect(this.firstResultLink).toBeVisible({ timeout: 10000 });
+    } catch {
+      await this.assertNoChallenge();
+      const title = await this.page.title().catch(() => "Unavailable");
+      const url = this.page.url();
+      const bodyPreview = (await this.page.locator("body").innerText().catch(() => ""))
+        .replace(/\s+/g, " ")
+        .slice(0, 500);
+
+      throw new Error(
+        `Amazon search results did not render. Page title: "${title}". URL: ${url}. Page text preview: "${bodyPreview}". Check the attached screenshot/trace to determine whether this is a site response, consent page, or changed markup.`
+      );
+    }
   }
 
   get searchResults(): Locator {
-    return this.page.locator('[data-component-type="s-search-result"]');
+    return this.page.locator(
+      'div.s-main-slot [data-component-type="s-search-result"], [data-component-type="s-search-result"]'
+    );
   }
 
   get firstResultLink(): Locator {
-    return this.searchResults.first().locator("h2 a");
+    return this.searchResults
+      .first()
+      .locator('h2 a.a-link-normal, h2 a, a[href*="/dp/"]')
+      .first();
   }
 
   async openFirstSearchResult(): Promise<void> {
@@ -61,7 +98,9 @@ export class AmazonPage {
   }
 
   get addToCartConfirmation(): Locator {
-    return this.page.locator("#NATC_SMART_WAGON_CONF_MSG_SUCCESS, #huc-v2-order-row-confirm-text");
+    return this.page.locator(
+      "#NATC_SMART_WAGON_CONF_MSG_SUCCESS, #huc-v2-order-row-confirm-text"
+    );
   }
 
   async addCurrentProductToCart(): Promise<void> {
