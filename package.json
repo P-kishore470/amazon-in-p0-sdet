@@ -1,0 +1,1 @@
+{"name":"amazon-in-p0-sdet","version":"1.0.0","private":true,"scripts":{"test":"playwright test","test:headed":"playwright test --headed","report":"playwright show-report","lint":"tsc --noEmit"},"devDependencies":{"@playwright/test":"^1.56.1","@types/node":"^22.15.30","dotenv":"^16.5.0","typescript":"^5.8.3"}}
