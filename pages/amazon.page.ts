@@ -1,16 +1,22 @@
 import { expect, Locator, Page } from "@playwright/test";
 
 export class AmazonPage {
-  readonly page: Page;
-  readonly searchBox: Locator;
-  readonly searchButton: Locator;
-  readonly cartLink: Locator;
+  page: Page;
 
   constructor(page: Page) {
     this.page = page;
-    this.searchBox = page.locator("#twotabsearchtextbox");
-    this.searchButton = page.locator("#nav-search-submit-button");
-    this.cartLink = page.locator("#nav-cart");
+  }
+
+  get searchBox(): Locator {
+    return this.page.locator("#twotabsearchtextbox");
+  }
+
+  get searchButton(): Locator {
+    return this.page.locator("#nav-search-submit-button");
+  }
+
+  get cartLink(): Locator {
+    return this.page.locator("#nav-cart");
   }
 
   async openHome(): Promise<void> {
@@ -29,7 +35,6 @@ export class AmazonPage {
       .first()
       .isVisible()
       .catch(() => false);
-
     const challengeText =
       /robot check|enter the characters|captcha|automated access|unusual traffic|sorry, we just need to make sure you're not a robot/i;
 
@@ -57,15 +62,7 @@ export class AmazonPage {
       await expect(this.firstResultLink).toBeVisible({ timeout: 10000 });
     } catch {
       await this.assertNoChallenge();
-      const title = await this.page.title().catch(() => "Unavailable");
-      const url = this.page.url();
-      const bodyPreview = (await this.page.locator("body").innerText().catch(() => ""))
-        .replace(/\s+/g, " ")
-        .slice(0, 500);
-
-      throw new Error(
-        `Amazon search results did not render. Page title: "${title}". URL: ${url}. Page text preview: "${bodyPreview}". Check the attached screenshot/trace to determine whether this is a site response, consent page, or changed markup.`
-      );
+      throw new Error(await this.pageFailureDetails("Amazon search results did not render"));
     }
   }
 
@@ -84,9 +81,40 @@ export class AmazonPage {
 
   async openFirstSearchResult(): Promise<void> {
     await expect(this.firstResultLink).toBeVisible();
-    await this.firstResultLink.click();
-    await this.page.waitForLoadState("domcontentloaded");
+    const target = await this.firstResultLink.getAttribute("target");
+
+    if (target === "_blank") {
+      const [popup] = await Promise.all([
+        this.page.waitForEvent("popup"),
+        this.firstResultLink.click()
+      ]);
+      this.page = popup;
+      await this.page.waitForLoadState("domcontentloaded");
+    } else {
+      const previousUrl = this.page.url();
+      await this.firstResultLink.click();
+      await this.page.waitForURL(url => url.toString() !== previousUrl, {
+        timeout: 20000
+      }).catch(() => undefined);
+      await this.page.waitForLoadState("domcontentloaded");
+    }
+
     await this.assertNoChallenge();
+    try {
+      await expect(this.productTitle).toBeVisible({ timeout: 20000 });
+    } catch {
+      await this.assertNoChallenge();
+      throw new Error(await this.pageFailureDetails("Product details page did not render after selecting the first result"));
+    }
+  }
+
+  async pageFailureDetails(reason: string): Promise<string> {
+    const title = await this.page.title().catch(() => "Unavailable");
+    const url = this.page.url();
+    const bodyPreview = (await this.page.locator("body").innerText().catch(() => ""))
+      .replace(/\\s+/g, " ")
+      .slice(0, 700);
+    return `${reason}. Page title: "${title}". URL: ${url}. Page text preview: "${bodyPreview}". Review the attached screenshot and trace.`;
   }
 
   get productTitle(): Locator {
@@ -104,7 +132,12 @@ export class AmazonPage {
   }
 
   async addCurrentProductToCart(): Promise<void> {
-    await expect(this.addToCartButton).toBeVisible();
+    try {
+      await expect(this.addToCartButton).toBeVisible({ timeout: 15000 });
+    } catch {
+      await this.assertNoChallenge();
+      throw new Error(await this.pageFailureDetails("Add-to-cart button was not available on the product page"));
+    }
     await this.addToCartButton.click();
     await this.assertNoChallenge();
   }
